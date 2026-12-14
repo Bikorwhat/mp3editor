@@ -1,0 +1,5 @@
+{
+  "dependencies": {
+    "@deno/win32-x64": "^2.9.9"
+  }
+}

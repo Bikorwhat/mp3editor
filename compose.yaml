@@ -1,0 +1,47 @@
+services:
+  web:
+    build:
+      context: .
+      args:
+        API_ORIGIN: http://api:8000
+        NEXT_PUBLIC_SITE_URL: ${NEXT_PUBLIC_SITE_URL:-http://localhost:3000}
+        CONTACT_EMAIL: ${CONTACT_EMAIL:-}
+    ports: ["127.0.0.1:3000:3000"]
+    depends_on: [api]
+  api:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+      target: base
+    environment: &backend-env
+      WAVECUT_DATA: /app/data
+      REDIS_URL: redis://redis:6379/0
+      ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-http://localhost:3000,http://127.0.0.1:3000}
+      S3_ENDPOINT: ${S3_ENDPOINT:-}
+      S3_BUCKET: ${S3_BUCKET:-}
+      AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:-}
+      AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:-}
+      ENABLE_VOICE_MODEL: ${ENABLE_VOICE_MODEL:-0}
+    volumes: ["audio:/app/data"]
+    ports: ["127.0.0.1:8000:8000"]
+    depends_on: [redis]
+    restart: unless-stopped
+  worker:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+      target: ${WORKER_TARGET:-base}
+    command: ["python", "-m", "backend.worker"]
+    environment: *backend-env
+    volumes: ["audio:/app/data"]
+    depends_on: [redis]
+    restart: unless-stopped
+    mem_limit: 4g
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes: ["queue:/data"]
+    restart: unless-stopped
+volumes:
+  audio:
+  queue:

@@ -1,0 +1,34 @@
+import { test, expect } from '@playwright/test';
+import { fixture } from './helpers/audio';
+for (const width of [1280, 390]) test(`upload, region edit, save, WAV download, and edit again at ${width}px`,async({page})=>{
+  await page.setViewportSize({width,height:width > 700 ? 720 : 844});
+  const errors:string[]=[];page.on('pageerror',e=>errors.push(e.message));page.on('console',m=>{if(m.type()==='error') errors.push(m.text());});
+  await page.goto('/');await expect(page.getByRole('heading',{name:'Your audio. A little better.'})).toBeVisible();
+  await page.screenshot({path:`test-results/home-${width}.png`,fullPage:true,caret:'initial'});
+  await page.getByRole('tab',{name:'Upload a file'}).click();await page.getByLabel('Choose audio or video').setInputFiles({name:'A little test.wav',mimeType:'audio/wav',buffer:fixture()});
+  await page.getByLabel('I have the right to use this audio.').check();await page.getByRole('button',{name:'Convert audio'}).click();
+  await expect(page.getByRole('button',{name:'Open studio'})).toBeVisible({timeout:60000});await page.getByRole('button',{name:'Open studio'}).click();
+  const marker = page.getByRole('slider',{name:'Selection start marker'}).first();
+  await expect(marker).toBeVisible({timeout:30000});await expect(page.getByRole('button',{name:'Mark a region'})).toHaveCount(0);
+  await marker.focus();await marker.press('ArrowRight');await expect(marker).toHaveAttribute('aria-valuenow','0.10');
+  await page.getByLabel('End (seconds)').fill('5');await page.getByLabel('Start (seconds)').fill('2');
+  await page.getByRole('tab',{name:'Volume',exact:true}).click();await page.getByRole('slider',{name:'Volume',exact:true}).fill('-6');await page.getByRole('button',{name:'Apply volume'}).click();
+  await expect(page.getByRole('button',{name:'Save & preview'})).toBeEnabled();
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+  for (const name of ['Save & preview','Apply volume']) await expect(page.getByRole('button',{name})).toBeInViewport({ratio:1});
+  for (const name of ['Trim','Cut','Volume','Fade','Noise reduction','Voice level']) await expect(page.getByRole('tab',{name,exact:true})).toBeInViewport({ratio:1});
+  await page.screenshot({path:`test-results/studio-${width}.png`,fullPage:true,caret:'initial'});
+  await page.getByRole('button',{name:'Save & preview'}).click();
+  await expect(page.getByRole('button',{name:'Edit again'})).toBeVisible({timeout:60000});await page.getByRole('button',{name:'Download audio'}).click();await page.getByRole('radio',{name:/WAV/}).check();
+  await expect(page.getByRole('textbox', {name:'File name', exact:true})).toHaveValue('A little test_edit');
+  if (width === 390) await page.getByRole('textbox', {name:'File name', exact:true}).fill('My custom audio');
+  const downloadEvent=page.waitForEvent('download');await page.getByRole('dialog').getByRole('button',{name:'Download audio'}).click();const download=await downloadEvent;
+  expect(download.suggestedFilename()).toBe(width === 1280 ? 'A little test_edit.wav' : 'My custom audio.wav');await expect(page.getByRole('dialog').getByRole('status')).toContainText('Downloaded');expect(new URL(page.url()).pathname).toBe('/');
+  await page.getByRole('button',{name:'Close download options'}).click();await page.getByRole('button',{name:'Edit again'}).click();await expect(page.getByText(/1 edits · Files expire/)).toBeVisible();expect(errors).toEqual([]);
+});
+test('mobile home has no horizontal overflow and validates permissions',async({page})=>{
+  await page.setViewportSize({width:320,height:780});await page.goto('/');
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+  await page.getByLabel('One link. Endless possibilities.').fill('https://youtu.be/abcdefghijk');await page.getByRole('button',{name:'Convert',exact:true}).click();await expect(page.locator('.error-box[role="alert"]')).toContainText('confirm');
+  await page.screenshot({path:'test-results/home-mobile.png',fullPage:true,caret:'initial'});
+});

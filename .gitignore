@@ -1,0 +1,48 @@
+# JavaScript dependencies and generated builds
+node_modules/
+.next/
+/out/
+/build/
+/dist/
+*.tsbuildinfo
+next-env.d.ts
+
+# Environment variables (keep the safe setup template)
+.env
+.env.*
+!.env.example
+
+# Python environments and caches
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Runtime data: uploaded audio, exports, databases, and downloaded models
+data/
+tools/deno/
+
+# Test reports and coverage
+test-results/
+playwright-report/
+playwright/.cache/
+coverage/
+.coverage
+.coverage.*
+htmlcov/
+
+# Logs and local deployment settings
+*.log
+.vercel/
+
+# Local editor settings and OS files
+.idea/
+.vscode/
+*.swp
+*.swo
+.DS_Store
+Thumbs.db
+Desktop.ini

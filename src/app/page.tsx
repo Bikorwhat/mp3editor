@@ -1,0 +1,2 @@
+import Home from '@/features/import/home';
+export default function Page() { return <><Home /><script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify({ '@context': 'https://schema.org', '@type': 'WebApplication', name: 'Wavecut', applicationCategory: 'MultimediaApplication', operatingSystem: 'Web', offers: { '@type': 'Offer', price: '0', priceCurrency: 'USD' }, featureList: ['Audio conversion', 'Region editing', 'MP3, M4A and WAV exports'], maximumAttendeeCapacity: undefined }) }} /></>; }

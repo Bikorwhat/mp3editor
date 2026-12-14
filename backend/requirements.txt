@@ -1,0 +1,10 @@
+fastapi>=0.115,<1
+uvicorn[standard]>=0.34,<1
+python-multipart>=0.0.22
+numpy>=2,<3
+redis>=5,<8
+boto3>=1.35,<2
+yt-dlp[default]>=2026.1.1
+imageio-ffmpeg>=0.6
+pytest>=8,<10
+httpx>=0.28,<1
