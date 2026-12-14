@@ -98,3 +98,62 @@ def test_muted_sequence_keeps_its_timing_as_silence(client):
     assert len(audio) == 2 * rate
     assert np.max(np.abs(audio[:rate])) == 0
     assert np.mean(audio[rate:]) == pytest.approx(.6, abs=.0001)
+
+
+def test_timeline_places_clips_with_overlap_gap_and_leading_silence(client):
+    api, folder = client
+    first, second = source(api, .2), source(api, .6)
+    job = api.post('/merge', json={'mode': 'timeline', 'tracks': [
+        {'source': first['id'], 'start': .5},
+        {'source': second['id'], 'start': 1},
+        {'source': first['id'], 'start': 3},
+    ]}).json()
+    run_job(job['id'])
+    ready = api.get('/jobs/' + job['id']).json()
+    assert ready['status'] == 'ready' and ready['duration'] == 4
+    audio, rate = read_wav(folder / job['id'] / 'original.wav')
+    assert np.max(np.abs(audio[:rate // 2])) == 0
+    assert np.mean(audio[rate // 2:rate]) == pytest.approx(.1, abs=.0001)
+    assert np.mean(audio[rate:3 * rate // 2]) == pytest.approx(.4, abs=.0001)
+    assert np.mean(audio[3 * rate // 2:2 * rate]) == pytest.approx(.3, abs=.0001)
+    assert np.max(np.abs(audio[2 * rate:3 * rate])) == 0
+    assert np.mean(audio[3 * rate:]) == pytest.approx(.1, abs=.0001)
+    assert not (folder / job['id'] / 'mix.pcm').exists()
+
+
+def test_timeline_muted_overlap_does_not_reduce_gain_and_adjacent_clips_do_not_overlap(client):
+    api, folder = client
+    first, second = source(api, .2), source(api, .6)
+    job = api.post('/merge', json={'mode': 'timeline', 'tracks': [
+        {'source': first['id'], 'start': 0},
+        {'source': second['id'], 'start': 1},
+        {'source': second['id'], 'start': 0, 'muted': True},
+    ]}).json()
+    run_job(job['id'])
+    audio, rate = read_wav(folder / job['id'] / 'original.wav')
+    assert len(audio) == 2 * rate
+    assert np.mean(audio[:rate]) == pytest.approx(.2, abs=.0001)
+    assert np.mean(audio[rate:]) == pytest.approx(.6, abs=.0001)
+
+
+@pytest.mark.parametrize('start', [-1, 901, 'NaN', 'Infinity'])
+def test_timeline_rejects_invalid_start(client, start):
+    api, _ = client
+    response = api.post('/merge', json={'mode': 'timeline', 'tracks': [
+        {'source': 'a' * 43, 'start': start}, {'source': 'b' * 43},
+    ]})
+    assert response.status_code == 422
+
+
+def test_timeline_enforces_limit_including_offset(client, monkeypatch):
+    import backend.worker as worker
+    api, folder = client
+    first = source(api, .2)
+    monkeypatch.setattr(worker, 'MAX_SECONDS', 2)
+    job = api.post('/merge', json={'mode': 'timeline', 'tracks': [
+        {'source': first['id'], 'start': 0}, {'source': first['id'], 'start': 1.5},
+    ]}).json()
+    run_job(job['id'])
+    result = api.get('/jobs/' + job['id']).json()
+    assert result['status'] == 'failed' and 'exceeds' in result['error']
+    assert not (folder / job['id'] / 'mix.pcm').exists()

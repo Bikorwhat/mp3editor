@@ -1,26 +1,39 @@
 'use client';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { Job } from '@/config';
-import { apiUrl } from '@/features/convert/api';
+import { apiUrl } from '../convert/api';
 import type { TrackPreview } from './track-waveform';
 
-export type ProjectMode = 'sequence' | 'together';
-export type PlaybackTrack = { key: string; source?: Job; localPreview?: TrackPreview; muted?: boolean; solo?: boolean; duration: number; revision: string };
-export function projectLayout(tracks: { key: string; duration: number }[], mode: ProjectMode) {
-  let end = 0;
-  const lanes = tracks.map(track => { const start = mode === 'sequence' ? end : 0; end = mode === 'sequence' ? end + track.duration : Math.max(end, track.duration); return { key: track.key, start, duration: track.duration }; });
-  return { lanes, duration: end };
+export type PlaybackTrack = { key: string; start: number; source?: Job; localPreview?: TrackPreview; muted?: boolean; solo?: boolean; duration: number; revision: string };
+export function projectLayout(tracks: { key: string; start: number; duration: number }[]) {
+  const lanes = tracks.map(track => ({ key: track.key, start: track.start, duration: track.duration }));
+  return { lanes, duration: Math.max(0, ...lanes.map(lane => lane.start + lane.duration)) };
+}
+// Fixed headroom based on the busiest overlap keeps separated clips at full volume.
+export function mixDivisor(tracks: { start: number; duration: number; muted?: boolean; solo?: boolean }[]) {
+  const events = tracks.filter(track => track.duration > 0 && isAudible(track, tracks)).flatMap(track => [[track.start, 1], [track.start + track.duration, -1]]);
+  events.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  let active = 0, maximum = 1;
+  for (const [, change] of events) { active += change; maximum = Math.max(maximum, active); }
+  return maximum;
+}
+export function snapStart(start: number, duration: number, boundaries: number[], threshold: number) {
+  let result = start, distance = threshold;
+  for (const boundary of boundaries) for (const candidate of [boundary, boundary - duration]) {
+    if (candidate >= 0 && Math.abs(candidate - start) < distance) { result = candidate; distance = Math.abs(candidate - start); }
+  }
+  return Math.max(0, Math.min(Math.max(0, 900 - duration), Math.round(result * 1000) / 1000));
 }
 export function isAudible(track: { muted?: boolean; solo?: boolean }, tracks: { solo?: boolean }[]) { return !track.muted && (!tracks.some(item => item.solo) || !!track.solo); }
 
-export function useProjectAudio(tracks: PlaybackTrack[], mode: ProjectMode, pauseSelected: () => void) {
+export function useProjectAudio(tracks: PlaybackTrack[], pauseSelected: () => void) {
   const [playing, setPlaying] = useState(false), [preparing, setPreparing] = useState(false), [position, setPosition] = useState(0), [error, setError] = useState('');
   const context = useRef<AudioContext | null>(null), nodes = useRef<AudioBufferSourceNode[]>([]), frame = useRef(0), ticket = useRef(0), offset = useRef(0), started = useRef(0);
   const original = useRef(new Map<string, Promise<AudioBuffer>>()), previews = useRef(new WeakMap<Blob, Promise<AudioBuffer>>());
   const pauseCallback = useRef(pauseSelected); pauseCallback.current = pauseSelected;
-  const layout = useMemo(() => projectLayout(tracks, mode), [tracks, mode]);
+  const layout = useMemo(() => projectLayout(tracks), [tracks]);
   const duration = layout.duration;
-  const signature = useMemo(() => JSON.stringify([mode, tracks.map(track => [track.key, track.revision, track.muted, track.solo])]), [tracks, mode]);
+  const signature = useMemo(() => JSON.stringify(tracks.map(track => [track.key, track.start, track.duration, track.revision, track.muted, track.solo])), [tracks]);
   function pause() {
     ticket.current++; cancelAnimationFrame(frame.current);
     if (nodes.current.length && context.current) offset.current = Math.max(0, Math.min(duration, offset.current + context.current.currentTime - started.current));
@@ -56,7 +69,7 @@ export function useProjectAudio(tracks: PlaybackTrack[], mode: ProjectMode, paus
         const lane = layout.lanes.find(item => item.key === track.key)!;
         if (offset.current >= lane.start + buffer.duration) continue;
         const node = audio.createBufferSource(), gain = audio.createGain();
-        node.buffer = buffer; gain.gain.value = mode === 'together' ? 1 / audible.length : 1;
+        node.buffer = buffer; gain.gain.value = 1 / mixDivisor(tracks);
         node.connect(gain); gain.connect(audio.destination);
         node.onended = () => gain.disconnect();
         node.start(startTime + Math.max(0, lane.start - offset.current), Math.max(0, offset.current - lane.start)); nodes.current.push(node);

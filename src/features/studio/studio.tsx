@@ -12,7 +12,7 @@ import { time, type Job, type Operation } from '@/config';
 import { apiUrl, render, request, watch } from '@/features/convert/api';
 import { processSamples, toWav } from './audio';
 import { describeEdit, useEditor, type createEditorStore } from './store';
-import { attachPlayhead, enableRegionDrawing } from './interactions';
+import { attachPlayhead, attachSelectionMarkers, enableRegionDrawing } from './interactions';
 import './studio.css';
 export type TrackEngine = { seek: (fraction: number) => void; pause: () => void; play: () => void };
 type Embedded = { active: boolean; toolbar: HTMLElement | null; controls: HTMLElement | null; tools: HTMLElement | null };
@@ -88,12 +88,12 @@ export default function Studio({ source, onHome, onSave, saveLabel = 'Save & pre
     paintRegions();
   }, [chooseRegions, paintRegions]);
   useEffect(() => {
-    const ws = WaveSurfer.create({ container: waveRef.current!, waveColor: '#6FD6D9', progressColor: '#43b2b9', cursorWidth: 0, height: 230, barWidth: 2, barGap: 2, barRadius: 2, normalize: false, autoScroll: true, interact: true, plugins: [TimelinePlugin.create({ height: 32, style: { color: '#9FB0C3', fontSize: '14px', fontFamily: 'monospace' } })] });
+    const ws = WaveSurfer.create({ container: waveRef.current!, waveColor: '#6FD6D9', progressColor: '#43b2b9', cursorWidth: 0, height: 230, barWidth: 2, barGap: 2, barRadius: 2, normalize: false, autoScroll: true, interact: true, plugins: embedded ? [] : [TimelinePlugin.create({ height: 32, style: { color: '#9FB0C3', fontSize: '14px', fontFamily: 'monospace' } })] });
     surfer.current = ws;
     engineCallback.current?.({ seek: fraction => { if (ws.getDecodedData()) ws.setTime(Math.max(0, Math.min(1, fraction)) * ws.getDuration()); else pendingSeek.current = fraction; }, pause: () => ws.pause(), play: () => { void ws.play(); } });
     const rp = ws.registerPlugin(RegionsPlugin.create()); regions.current = rp;
-    const disableDrag = enableRegionDrawing(ws, rp, () => blockedRef.current || !!pinch.current, (region, additive) => pickRegion(region, additive || multiRef.current), synchronize);
-    const removePlayhead = attachPlayhead(ws, () => blockedRef.current || !!pinch.current);
+    const disableDrag = enableRegionDrawing(ws, rp, () => blockedRef.current || !enabled.current || !!pinch.current, (region, additive) => pickRegion(region, additive || multiRef.current), synchronize);
+    const removePlayhead = attachPlayhead(ws, () => blockedRef.current || !enabled.current || !!pinch.current);
     rp.on('region-created', r => {
       if (r.id !== 'whole-track') rp.getRegions().find(region => region.id === 'whole-track' && region.start < .01 && region.end >= ws.getDuration() - .01)?.remove();
       r.setOptions({ drag: false });
@@ -124,25 +124,9 @@ export default function Studio({ source, onHome, onSave, saveLabel = 'Save & pre
         if (lastTap && now - lastTap < 350) { event.preventDefault(); event.stopPropagation(); r.remove(); }
         lastTap = now;
       });
-      for (const side of ['start', 'end'] as const) {
-        const handle = r.element?.querySelector<HTMLElement>(`[part*="region-handle-${side === 'start' ? 'left' : 'right'}"]`);
-        if (!handle) continue;
-        handle.tabIndex = 0;
-        handle.setAttribute('role', 'slider');
-        handle.setAttribute('aria-label', `Selection ${side} marker`);
-        handle.setAttribute('aria-orientation', 'horizontal');
-        handle.title = `Drag the ${side} marker, or use arrow keys`;
-        handle.addEventListener('pointerdown', event => { if (!chosenRef.current.includes(r.id)) pickRegion(r, event.shiftKey || multiRef.current); });
-        handle.addEventListener('keydown', e => {
-          if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) return;
-          e.preventDefault(); e.stopPropagation();
-          const lower = side === 'start' ? 0 : r.start + .01;
-          const upper = side === 'start' ? r.end - .01 : ws.getDuration();
-          const delta = (e.shiftKey ? 1 : .1) * (e.key === 'ArrowLeft' ? -1 : 1);
-          const next = e.key === 'Home' ? lower : e.key === 'End' ? upper : r[side] + delta;
-          r.setOptions({ [side]: Math.max(lower, Math.min(upper, next)) }); synchronize();
-        });
-      }
+      const removeMarkers = attachSelectionMarkers(ws, r, () => blockedRef.current || !enabled.current || !!pinch.current,
+        additive => { if (!chosenRef.current.includes(r.id)) pickRegion(r, additive || multiRef.current); }, synchronize);
+      r.once('remove', removeMarkers);
       synchronize();
     });
     rp.on('region-update', synchronize); rp.on('region-updated', synchronize); rp.on('region-removed', synchronize);
@@ -153,7 +137,7 @@ export default function Studio({ source, onHome, onSave, saveLabel = 'Save & pre
     ws.on('ready', d => setDuration(d));
     ws.on('audioprocess', t => { const chosen = selectedRef.current.filter(r => chosenRef.current.includes(r.id)); const r = chosen.find(s => s.id === activeRef.current) || chosen[0]; if (loopRef.current && r && t >= r.end) ws.setTime(r.start); });
     const resize = new ResizeObserver(([entry]) => {
-      ws.setOptions({ height: Math.max(embedded ? 48 : 64, Math.floor(entry.contentRect.height) - 32) });
+      ws.setOptions({ height: Math.max(embedded ? 48 : 64, Math.floor(entry.contentRect.height) - (embedded ? 0 : 32)) });
       if (ws.getDecodedData() && ws.getDuration() && entry.contentRect.width > 0) ws.zoom(Math.max(.01, entry.contentRect.width / ws.getDuration()) * zoomLevel.current);
     });
     resize.observe(waveRef.current!);
@@ -218,7 +202,7 @@ export default function Studio({ source, onHome, onSave, saveLabel = 'Save & pre
     editor.apply(ops); setError('');
   }
   const applyRef = useRef(apply); applyRef.current = apply;
-  useEffect(() => { const key = (e: KeyboardEvent) => { if (!enabled.current) return; if ((e.target as HTMLElement).closest('input, textarea, select, button')) return; if (e.code === 'Space') { e.preventDefault(); void surfer.current?.playPause(); } if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); if (e.shiftKey) editorStore.getState().redo(); else editorStore.getState().undo(); } if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y') { e.preventDefault(); editorStore.getState().redo(); } if (e.key === 'Delete') { e.preventDefault(); applyRef.current('cut'); } }; window.addEventListener('keydown', key); return () => window.removeEventListener('keydown', key); }, []);
+  useEffect(() => { const key = (e: KeyboardEvent) => { if (!enabled.current) return; if ((e.target as HTMLElement).closest('input, textarea, select, button')) return; if (!embedded && e.code === 'Space') { e.preventDefault(); void surfer.current?.playPause(); } if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); if (e.shiftKey) editorStore.getState().redo(); else editorStore.getState().undo(); } if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y') { e.preventDefault(); editorStore.getState().redo(); } if (e.key === 'Delete') { e.preventDefault(); applyRef.current('cut'); } }; window.addEventListener('keydown', key); return () => window.removeEventListener('keydown', key); }, []);
   async function save() { if (onCommit) { onCommit(); return; } setBusy(true); setError(''); try { const job = await render(source.id, editor.operations, 'wav', true); const result = await watch(job.id, p => setStatus(`${p.stage} · ${Math.round(p.progress)}%`)); onSave(result); } catch (e) { setError((e as Error).message); setBusy(false); } }
   async function previewEffect() {
     setBusy(true); setError(''); setStatus('Rendering a short effect preview…'); setSnippet('');
@@ -240,9 +224,10 @@ export default function Studio({ source, onHome, onSave, saveLabel = 'Save & pre
     voice: voice ? 'Adjust the separated vocals without changing the music.' : 'The optional voice model is not enabled on this server.',
   };
   const wholeTrack = !selection.length || (targets.length === 1 && current.start < .01 && current.end >= duration - .01);
+  const multiToggle = <button className="multi-select-toggle" aria-label="Select multiple regions" aria-pressed={multiSelect} onClick={() => setMultiSelect(!multiSelect)} title="Toggle multiple selection (or hold Shift)"><Check size={13} />Multi</button>;
   const waveform = <section className="wave-workspace" aria-hidden={embedded && !embedded.active ? true : undefined} aria-label="Waveform editor" aria-busy={busy}>
-          <div className="wave-caption"><span><span className="track-indicator" />{before ? 'ORIGINAL AUDIO' : 'YOUR AUDIO'}</span><span><button className="multi-select-toggle" aria-label="Select multiple regions" aria-pressed={multiSelect} onClick={() => setMultiSelect(!multiSelect)} title="Toggle multiple selection (or hold Shift)"><Check size={13} />Multi</button>{time(duration)} &middot; STEREO</span></div>
-          <div ref={waveRef} className="wave-container" onTouchStart={e => { if (e.touches.length === 2) pinch.current = { distance: Math.hypot(e.touches[0].clientX - e.touches[1].clientX, e.touches[0].clientY - e.touches[1].clientY), zoom }; }} onTouchMove={e => { if (e.touches.length === 2 && pinch.current) { const distance = Math.hypot(e.touches[0].clientX - e.touches[1].clientX, e.touches[0].clientY - e.touches[1].clientY); setZoom(Math.max(1, Math.min(12, pinch.current.zoom * distance / pinch.current.distance))); } }} onTouchEnd={() => { pinch.current = null; }} />
+          {!embedded && <div className="wave-caption"><span><span className="track-indicator" />{before ? 'ORIGINAL AUDIO' : 'YOUR AUDIO'}</span><span>{multiToggle}{time(duration)} &middot; STEREO</span></div>}
+          <div ref={waveRef} className="wave-container" onTouchStart={e => { if (!embedded && e.touches.length === 2) pinch.current = { distance: Math.hypot(e.touches[0].clientX - e.touches[1].clientX, e.touches[0].clientY - e.touches[1].clientY), zoom }; }} onTouchMove={e => { if (e.touches.length === 2 && pinch.current) { const distance = Math.hypot(e.touches[0].clientX - e.touches[1].clientX, e.touches[0].clientY - e.touches[1].clientY); setZoom(Math.max(1, Math.min(12, pinch.current.zoom * distance / pinch.current.distance))); } }} onTouchEnd={() => { pinch.current = null; }} />
           {busy && <div className={hasWaveform ? 'wave-update-status' : 'wave-loading'} role="status"><LoaderCircle className="spin" size={hasWaveform ? 14 : 21} />{status || 'Updating audio...'}</div>}
           <div className="wave-hint">Drag the white playhead to seek. Shift-click regions to edit together.</div>
         </section>;
@@ -261,12 +246,13 @@ export default function Studio({ source, onHome, onSave, saveLabel = 'Save & pre
       {help && <aside className="tip-box"><button className="icon-button" aria-label="Close quick tips" onClick={() => setHelp(false)}><X size={17} /></button><h2>Play and select independently</h2><p>Drag the white playhead to choose where playback starts. Drag the coral markers or drag across the waveform to mark audio.</p><p>Click a region to select it. Shift-click more regions to group them, or turn on Multi on a phone. Red regions receive the edit; dim regions stay unchanged.</p><p>Use a region's cancel button, or double-click/double-tap it, to remove the selection without deleting audio. Tab to any marker and use arrow keys to move it.</p><p>Space: play/pause / Ctrl+Z: undo / Ctrl+Shift+Z: redo / Delete: cut selection. Pinch or use zoom to get closer.</p></aside>}
   </>;
   const controls = (
-        <div className="studio-controls"><div className="transport">
+        <div className="studio-controls">{!embedded && <div className="transport">
           <div><button className="play-button" aria-label={embedded ? (playing ? 'Pause selected track' : 'Play selected track') : (playing ? 'Pause audio' : 'Play audio')} disabled={busy} onClick={() => { void surfer.current?.playPause(); }}>{playing ? <Pause size={20} fill="currentColor" /> : <Play size={20} fill="currentColor" />}</button>{embedded && <small className="selected-play-label">Selected</small>}<span className="time-readout">{time(position)}<em> / {time(duration)}</em></span><button className={`icon-button ${loop ? 'toggled' : ''}`} aria-label="Loop selected region" aria-pressed={loop} onClick={() => setLoop(!loop)}><Repeat2 size={19} /></button></div>
           <div className="zoom-controls"><button className="icon-button" aria-label="Zoom out" onClick={() => setZoom(Math.max(1, zoom / 1.5))}><ZoomOut size={18} /></button><input type="range" aria-label="Waveform zoom" min={1} max={12} step={.1} value={zoom} onChange={e => setZoom(+e.target.value)} /><button className="icon-button" aria-label="Zoom in" onClick={() => setZoom(Math.min(12, zoom * 1.5))}><ZoomIn size={18} /></button></div>
-        </div>
+        </div>}
         <section className="selection-panel" aria-label="Selection timing">
-          {selection.length > 1 ? <label className="region-picker">{targets.length} selected<select value={current.id} onChange={e => chooseRegions([e.target.value], e.target.value)}>{selection.map((r, i) => <option value={r.id} key={r.id}>Region {i + 1}{chosenIds.includes(r.id) ? ' (selected)' : ''}</option>)}</select></label> : <span className="selection-scope">{wholeTrack ? 'Whole track' : targets.length ? 'Selection' : 'Not selected'}<small>{current ? `${(current.end - current.start).toFixed(2)}s` : `${duration.toFixed(2)}s`}</small></span>}
+          {embedded && multiToggle}
+          {selection.length > 1 ? <label className="region-picker">{targets.length} selected<select value={current.id} onChange={e => chooseRegions([e.target.value], e.target.value)}>{selection.map((r, i) => <option value={r.id} key={r.id}>Region {i + 1}{chosenIds.includes(r.id) ? ' (selected)' : ''}</option>)}</select></label> : !embedded && <span className="selection-scope">{wholeTrack ? 'Whole track' : targets.length ? 'Selection' : 'Not selected'}<small>{current ? `${(current.end - current.start).toFixed(2)}s` : `${duration.toFixed(2)}s`}</small></span>}
           <label>Start <span className="sr-only">(seconds)</span><input aria-label="Start (seconds)" type="number" min={0} max={duration} step={.01} value={current ? +current.start.toFixed(2) : 0} disabled={!current || busy} onChange={e => updateTime('start', +e.target.value)} /></label>
           <label>End <span className="sr-only">(seconds)</span><input aria-label="End (seconds)" type="number" min={0} max={duration} step={.01} value={current ? +current.end.toFixed(2) : +duration.toFixed(2)} disabled={!current || busy} onChange={e => updateTime('end', +e.target.value)} /></label>
           <button className="icon-button" aria-label="Clear selection" title="Clear selection" disabled={busy || !selection.length} onClick={() => regions.current?.clearRegions()}><X size={17} /></button>

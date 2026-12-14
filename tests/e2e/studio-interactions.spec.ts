@@ -1,5 +1,14 @@
 import { expect, test } from '@playwright/test';
 import { drawRegion, openStudio } from './helpers/studio';
+import { checkMarkerDragging } from './helpers/markers';
+
+test('selection markers resize only their own endpoint without dragging waveform content', async ({ page }) => {
+  await openStudio(page);
+  await checkMarkerDragging(page);
+  await page.getByRole('tab', { name: 'Trim', exact: true }).click();
+  await page.getByRole('button', { name: 'Apply trim', exact: true }).click();
+  await expect(page.getByRole('slider', { name: 'Playhead', exact: true })).toHaveAttribute('aria-valuemax', '4');
+});
 
 test('playhead seeks independently, plays from the drop position, and works while zoomed', async ({ page }) => {
   const errors: string[] = [];
@@ -98,6 +107,29 @@ test('a region can be removed with its cancel button or a double-click without c
 
 test.describe('touch selection', () => {
   test.use({ hasTouch: true, viewport: { width: 390, height: 844 } });
+  test('touch marker dragging changes one boundary and cancellation restores it', async ({ page }) => {
+    await openStudio(page);
+    await page.getByLabel('End (seconds)', { exact: true }).fill('6');
+    await page.getByLabel('Start (seconds)', { exact: true }).fill('2');
+    const marker = page.getByRole('slider', { name: 'Selection start marker', exact: true });
+    const wave = (await page.locator('.wave-container').boundingBox())!;
+    const session = await page.context().newCDPSession(page);
+    for (const cancelled of [true, false]) {
+      const handle = (await marker.boundingBox())!;
+      const x = handle.x + 8, y = handle.y + 20;
+      await session.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] });
+      await session.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: x + wave.width / 8, y }] });
+      await expect(page.getByLabel('Start (seconds)', { exact: true })).toHaveValue('3');
+      await expect(page.getByLabel('End (seconds)', { exact: true })).toHaveValue('6');
+      await session.send('Input.dispatchTouchEvent', { type: cancelled ? 'touchCancel' : 'touchEnd', touchPoints: [] });
+      await expect(page.getByLabel('Start (seconds)', { exact: true })).toHaveValue(cancelled ? '2' : '3');
+      await expect(marker).toHaveCount(1);
+    }
+    await session.detach();
+    await page.getByRole('tab', { name: 'Cut', exact: true }).tap();
+    await page.getByRole('button', { name: 'Apply cut', exact: true }).tap();
+    await expect(page.getByRole('slider', { name: 'Playhead', exact: true })).toHaveAttribute('aria-valuemax', '5');
+  });
   test('Multi toggle groups regions and double-tapping removes just one', async ({ page }) => {
     await openStudio(page);
     const head = page.getByRole('slider', { name: 'Playhead' });

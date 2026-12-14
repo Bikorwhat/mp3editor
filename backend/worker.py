@@ -24,8 +24,11 @@ def run_job(job_id):
             output = folder / 'original.wav'
             frames = 0
             together = job.get('mode', 'sequence') == 'together'
+            timeline = job.get('mode') == 'timeline'
+            mixing = together or timeline
+            boundaries = []
             mix_path = folder / 'mix.pcm'
-            mix = np.memmap(mix_path, dtype=np.float32, mode='w+', shape=(MAX_SECONDS * RATE, CHANNELS)) if together else None
+            mix = np.memmap(mix_path, dtype=np.float32, mode='w+', shape=(MAX_SECONDS * RATE, CHANNELS)) if mixing else None
             audible = max(1, sum(not track.get('muted', False) for track in job['tracks']))
             try:
                 with wave.open(str(output), 'wb') as writer:
@@ -39,19 +42,28 @@ def run_job(job_id):
                         data = apply_operations(data, rate, track['operations'], folder)
                         if rate != RATE or data.shape[1] != CHANNELS:
                             raise AudioError('A track has an incompatible audio format. Import it again.')
-                        frames = max(frames, len(data)) if together else frames + len(data)
+                        offset = round(track.get('start', 0) * RATE) if timeline else 0
+                        frames = max(frames, offset + len(data)) if mixing else frames + len(data)
                         if frames > MAX_SECONDS * RATE:
                             raise AudioError('The merged song exceeds 15 minutes. Trim your tracks before merging.')
-                        if together:
+                        if mixing:
                             if not track.get('muted', False):
-                                mix[:len(data)] += data / audible
+                                mix[offset:offset + len(data)] += data
+                                if len(data):
+                                    boundaries.extend(((offset, 1), (offset + len(data), -1)))
                         else:
                             if track.get('muted', False):
                                 data = np.zeros_like(data)
                             writer.writeframes(np.rint(np.clip(data, -1, 1) * 32767).astype('<i2').tobytes())
-                    if together:
+                    if mixing:
+                        divisor = audible
+                        if timeline:
+                            active, divisor = 0, 1
+                            for _, change in sorted(boundaries):
+                                active += change
+                                divisor = max(divisor, active)
                         for start in range(0, frames, 65536):
-                            writer.writeframes(np.rint(np.clip(mix[start:min(frames, start + 65536)], -1, 1) * 32767).astype('<i2').tobytes())
+                            writer.writeframes(np.rint(np.clip(mix[start:min(frames, start + 65536)] / divisor, -1, 1) * 32767).astype('<i2').tobytes())
             finally:
                 if mix is not None:
                     mix._mmap.close()

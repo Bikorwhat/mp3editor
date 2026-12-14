@@ -83,13 +83,14 @@ class RenderInput(BaseModel):
 
 
 class MergeTrack(BaseModel):
+    start: float = Field(default=0, ge=0, le=900, allow_inf_nan=False)
     muted: bool = False
     source: str = Field(pattern=r'^[A-Za-z0-9_-]{43}$')
     operations: list[Operation] = Field(default_factory=list, max_length=100)
 
 
 class MergeInput(BaseModel):
-    mode: Literal['sequence', 'together'] = 'sequence'
+    mode: Literal['sequence', 'together', 'timeline'] = 'sequence'
     tracks: list[MergeTrack] = Field(min_length=2, max_length=10)
     title: str = Field(default='My merged song', min_length=1, max_length=120)
 

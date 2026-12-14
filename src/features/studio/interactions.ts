@@ -2,6 +2,78 @@ import type WaveSurfer from 'wavesurfer.js';
 import type RegionsPlugin from 'wavesurfer.js/dist/plugins/regions.esm.js';
 import type { Region } from 'wavesurfer.js/dist/plugins/regions.esm.js';
 
+/** Own marker gestures before WaveSurfer's region/waveform drag listeners see them. */
+export function attachSelectionMarkers(ws: WaveSurfer, region: Region, blocked: () => boolean, onSelect: (additive: boolean) => void, onUpdate: () => void) {
+  const cleanups: (() => void)[] = [];
+  for (const side of ['start', 'end'] as const) {
+    const handle = region.element?.querySelector<HTMLElement>(`[part*="region-handle-${side === 'start' ? 'left' : 'right'}"]`);
+    if (!handle) continue;
+    handle.tabIndex = 0;
+    handle.draggable = false;
+    handle.setAttribute('role', 'slider');
+    handle.setAttribute('aria-label', `Selection ${side} marker`);
+    handle.setAttribute('aria-orientation', 'horizontal');
+    handle.title = `Drag the ${side} marker, or use arrow keys`;
+    let gesture: { pointer: number; x: number; value: number; start: number; end: number; width: number; duration: number } | null = null;
+    const clamp = (value: number) => {
+      const lower = side === 'start' ? 0 : region.start + .01;
+      const upper = side === 'start' ? region.end - .01 : ws.getDuration();
+      return Math.max(lower, Math.min(upper, value));
+    };
+    const move = (event: PointerEvent) => {
+      if (!gesture || gesture.pointer !== event.pointerId) return;
+      event.preventDefault(); event.stopImmediatePropagation();
+      if (blocked()) return;
+      const value = gesture.value + (event.clientX - gesture.x) / gesture.width * gesture.duration;
+      region.setOptions({ [side]: clamp(value) }); onUpdate();
+    };
+    const finish = (event: PointerEvent) => {
+      if (!gesture || gesture.pointer !== event.pointerId) return;
+      event.preventDefault(); event.stopImmediatePropagation();
+      if (event.type === 'pointerup') move(event);
+      else { region.setOptions({ start: gesture.start, end: gesture.end }); onUpdate(); }
+      gesture = null;
+      if (handle.hasPointerCapture(event.pointerId)) handle.releasePointerCapture(event.pointerId);
+    };
+    const down = (event: PointerEvent) => {
+      // Stop parent drag listeners even while this editor is inactive or rendering.
+      event.preventDefault(); event.stopImmediatePropagation();
+      if (blocked() || !event.isPrimary || event.button !== 0 || gesture) return;
+      gesture = { pointer: event.pointerId, x: event.clientX, value: region[side], start: region.start, end: region.end, width: Math.max(1, ws.getWrapper().getBoundingClientRect().width), duration: ws.getDuration() };
+      onSelect(event.shiftKey);
+      handle.setPointerCapture(event.pointerId);
+    };
+    const key = (event: KeyboardEvent) => {
+      if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
+      event.preventDefault(); event.stopPropagation();
+      if (blocked()) return;
+      const delta = (event.shiftKey ? 1 : .1) * (event.key === 'ArrowLeft' ? -1 : 1);
+      const value = event.key === 'Home' ? 0 : event.key === 'End' ? ws.getDuration() : region[side] + delta;
+      onSelect(false); region.setOptions({ [side]: clamp(value) }); onUpdate();
+    };
+    const suppress = (event: Event) => { event.preventDefault(); event.stopImmediatePropagation(); };
+    handle.addEventListener('pointerdown', down, true);
+    handle.addEventListener('pointermove', move);
+    handle.addEventListener('pointerup', finish);
+    handle.addEventListener('pointercancel', finish);
+    handle.addEventListener('lostpointercapture', finish);
+    handle.addEventListener('keydown', key);
+    for (const type of ['click', 'dblclick', 'dragstart']) handle.addEventListener(type, suppress, true);
+    cleanups.push(() => {
+      const pointer = gesture?.pointer; gesture = null;
+      if (pointer !== undefined && handle.hasPointerCapture(pointer)) handle.releasePointerCapture(pointer);
+      handle.removeEventListener('pointerdown', down, true);
+      handle.removeEventListener('pointermove', move);
+      handle.removeEventListener('pointerup', finish);
+      handle.removeEventListener('pointercancel', finish);
+      handle.removeEventListener('lostpointercapture', finish);
+      handle.removeEventListener('keydown', key);
+      for (const type of ['click', 'dblclick', 'dragstart']) handle.removeEventListener(type, suppress, true);
+    });
+  }
+  return () => cleanups.forEach(cleanup => cleanup());
+}
+
 /** The playhead lives in the waveform's scrolling coordinate system. */
 export function attachPlayhead(ws: WaveSurfer, blocked: () => boolean) {
   const wrapper = ws.getWrapper();

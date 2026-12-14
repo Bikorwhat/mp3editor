@@ -3,6 +3,7 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import { createServer } from 'node:net';
 import path from 'node:path';
 import { fixture } from './helpers/audio';
+import { checkMarkerDragging } from './helpers/markers';
 
 let server: ChildProcess, origin: string;
 test.beforeAll(async () => {
@@ -35,11 +36,7 @@ async function openTrack(page: Page, number: number) {
   await expect(page.locator('.editor-track-lane')).toHaveCount(2);
   const row = page.getByRole('button', { name: new RegExp(`^Select track ${number}:`) });
   await expect(row).toBeEnabled({ timeout: 30000 });
-  if (await row.getAttribute('aria-pressed') !== 'true') {
-    const wave = page.locator('.editor-track-lane').nth(number - 1).locator('.track-wave-area, .wave-container');
-    const bounds = (await wave.boundingBox())!;
-    await wave.click({ position: { x: bounds.width / 2, y: 30 } });
-  }
+  if (await row.getAttribute('aria-pressed') !== 'true') await row.click();
   await expect(row).toHaveAttribute('aria-pressed', 'true');
   await expect(page.locator('.editor-track-lane.selected .wave-workspace')).toHaveAttribute('aria-busy', 'false', { timeout: 30000 });
   await expect(page.getByRole('button', { name: 'Done editing', exact: true })).toBeEnabled({ timeout: 30000 });
@@ -66,24 +63,34 @@ test('two real local tracks can be edited independently, reordered, merged and d
   await page.getByLabel('I have the right to use these tracks.').check();
   await page.getByRole('button', { name: 'Add tracks', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Edit tracks', exact: true })).toBeEnabled({ timeout: 60000 });
-  await expect(page.getByRole('button', { name: 'Play track', exact: true }).first()).toBeEnabled();
-  const play = page.getByRole('button', { name: 'Play track', exact: true }).first();
-  await play.click();
-  await expect(page.getByRole('button', { name: 'Pause track', exact: true })).toHaveCount(1);
-  await page.getByRole('button', { name: 'Pause track', exact: true }).click();
-  await page.getByRole('button', { name: 'Play track', exact: true }).first().click();
-  await expect(page.getByRole('button', { name: 'Pause track', exact: true })).toHaveCount(1);
+  await expect(page.getByRole('button', { name: 'Play track', exact: true })).toHaveCount(0);
   await openTrack(page, 1);
+  await checkMarkerDragging(page, '.editor-track-lane.selected .wave-container');
+  await page.getByLabel('End (seconds)', { exact: true }).fill('8');
+  await page.getByLabel('Start (seconds)', { exact: true }).fill('0');
   await page.locator('.editor-track-lane').first().locator('.wave-container').evaluate(element => element.setAttribute('data-persistent-engine', 'yes'));
-  await page.getByLabel('Project playback mode').selectOption('together');
-  await expect(page.getByLabel('Project playhead')).toHaveAttribute('max', '8');
+  await expect(page.getByLabel('Project playback mode')).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Play selected track', exact: true })).toHaveCount(0);
+  const handle = page.getByRole('button', { name: /^Move clip 1:/ });
+  const box = (await handle.boundingBox())!;
+  await page.mouse.move(box.x + 50, box.y + 12); await page.mouse.down();
+  await page.mouse.move(box.x + 130, box.y + 12, { steps: 10 }); await page.mouse.up();
+  await expect(page.getByLabel('Clip start (seconds)')).toHaveValue('2');
+  await page.getByRole('button', { name: 'Undo clip move', exact: true }).click();
+  await expect(page.getByLabel('Clip start (seconds)')).toHaveValue('0');
+  await page.getByRole('button', { name: 'Redo clip move', exact: true }).click();
+  await expect(page.getByLabel('Clip start (seconds)')).toHaveValue('2');
+  await page.getByRole('button', { name: 'Undo clip move', exact: true }).click();
+  await openTrack(page, 2);
+  await page.getByLabel('Clip start (seconds)').fill('4');
+  await expect(page.getByLabel('Project playhead')).toHaveAttribute('max', '12');
   await page.getByRole('button', { name: 'Play project', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Pause project', exact: true })).toBeVisible({ timeout: 30000 });
-  await expect(page.locator('.project-lane-cursor')).toHaveCount(2);
+  await expect(page.locator('.project-lane-cursor')).toHaveCount(1);
   await openTrack(page, 2);
   await expect(page.getByRole('button', { name: 'Pause project', exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Stop project', exact: true }).click();
-  await page.getByLabel('Project playback mode').selectOption('sequence');
+  await page.getByLabel('Clip start (seconds)').fill('8');
   await expect(page.getByLabel('Project playhead')).toHaveAttribute('max', '16');
   await page.getByLabel('Project playhead').fill('7.8');
   await page.getByRole('button', { name: 'Play project', exact: true }).click();
@@ -98,7 +105,6 @@ test('two real local tracks can be edited independently, reordered, merged and d
   // Switch rows in the same editor without saving or closing it.
   await openTrack(page, 2);
   await expect(page.getByRole('slider', { name: 'Playhead', exact: true })).toHaveAttribute('aria-valuemax', '8');
-  await expect.poll(async () => Number(await page.getByRole('slider', { name: 'Playhead', exact: true }).getAttribute('aria-valuenow'))).toBeGreaterThan(3);
   await expect(page.getByRole('button', { name: 'Undo', exact: true })).toBeDisabled();
   await volume(page, '-3');
   await openTrack(page, 1);
@@ -113,12 +119,14 @@ test('two real local tracks can be edited independently, reordered, merged and d
     await expect(page.locator('.apply-tool')).toBeInViewport({ ratio: 1 });
     const canvas = (await page.locator('.multitrack-workspace').boundingBox())!;
     expect(canvas.height).toBeGreaterThan(height * .25);
-    await expect(page.getByRole('slider', { name: 'Selection start marker' })).toBeInViewport({ ratio: .9 });
-    await expect(page.getByRole('slider', { name: 'Selection end marker' })).toBeInViewport({ ratio: .9 });
+    await expect(page.getByLabel('Start (seconds)', { exact: true })).toBeInViewport({ ratio: 1 });
+    await expect(page.getByLabel('End (seconds)', { exact: true })).toBeInViewport({ ratio: 1 });
     expect((await page.locator('.tools-panel').boundingBox())!.height).toBeLessThanOrEqual(130);
     await expect(page.getByRole('button', { name: 'Done editing', exact: true })).toBeInViewport({ ratio: 1 });
     await page.screenshot({ path: `test-results/multitrack-editor-${width}.png`, fullPage: true });
   }
+  await openTrack(page, 2);
+  await page.getByLabel('Clip start (seconds)').fill('3');
   await page.getByRole('button', { name: 'Done editing', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Edit tracks', exact: true })).toBeEnabled();
   await expect(page.getByText('00:03 \u00b7 2 edits saved')).toBeVisible();
@@ -168,7 +176,7 @@ test('multiple links become numbered tracks on a phone; a failed import can be r
   await page.screenshot({ path: 'test-results/merger-mobile.png', fullPage: true, caret: 'initial' });
 });
 
-test('tracks can be added from links and files, muted, soloed and removed inside the editor', async ({ page, request }) => {
+test('tracks can be added from links and files, muted and removed inside the editor', async ({ page, request }) => {
   test.setTimeout(180000);
   await page.route('**/api/convert', async route => {
     const response = await request.post(`${origin}/upload`, { multipart: { file: { name: 'Linked addition.wav', mimeType: 'audio/wav', buffer: fixture() }, rights: 'true' } });
@@ -198,9 +206,11 @@ test('tracks can be added from links and files, muted, soloed and removed inside
   await expect(page.locator('.editor-track-lane').last()).toContainText('Local addition');
   await expect(page.getByLabel('End (seconds)')).toHaveValue('5');
   await page.getByRole('button', { name: 'Mute track 1', exact: true }).click();
-  await page.getByRole('button', { name: 'Solo track 2', exact: true }).click();
+  await page.getByRole('button', { name: 'Mute track 3', exact: true }).click();
   await expect(page.locator('.editor-track-lane.silenced')).toHaveCount(2);
-  await page.getByLabel('Project playback mode').selectOption('together');
+  await page.getByRole('button', { name: /^Select track 2:/ }).click();
+  await page.getByLabel('Clip start (seconds)').fill('0');
+  await expect(page.getByRole('button', { name: 'Play project', exact: true })).toBeEnabled({ timeout: 30000 });
   await page.getByRole('button', { name: 'Play project', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Pause project', exact: true })).toBeVisible({ timeout: 30000 });
   await page.getByRole('button', { name: 'Stop project', exact: true }).click();
@@ -208,4 +218,55 @@ test('tracks can be added from links and files, muted, soloed and removed inside
   await expect(page.getByText('Add a track to keep creating.')).toBeVisible();
   await page.getByRole('button', { name: 'Done editing', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Merge tracks', exact: true })).toBeDisabled();
+});
+
+test('split and duplicate clips keep timeline timing and export their precise placements', async ({ page }) => {
+  test.setTimeout(180000);
+  const errors: string[] = [];
+  page.on('pageerror', error => errors.push(error.message));
+  await page.goto('/mp3-merger');
+  await page.getByLabel('Choose merger files').setInputFiles([1, 2].map(number => ({ name: `Clip ${number}.wav`, mimeType: 'audio/wav', buffer: fixture() })));
+  await page.getByLabel('I have the right to use these tracks.').check();
+  await page.getByRole('button', { name: 'Add tracks', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Edit tracks', exact: true })).toBeEnabled({ timeout: 60000 });
+  await openTrack(page, 1);
+  await page.getByLabel('Project playhead').fill('3');
+  await page.getByRole('button', { name: 'Split at playhead', exact: true }).click();
+  await expect(page.locator('.editor-track-lane')).toHaveCount(3);
+  await expect(page.getByRole('button', { name: 'Done editing', exact: true })).toBeEnabled({ timeout: 30000 });
+  await expect(page.getByLabel('Project playhead')).toHaveAttribute('max', '16');
+  await expect(page.getByLabel('End (seconds)', { exact: true })).toHaveValue('3');
+  await page.getByRole('button', { name: 'Duplicate', exact: true }).click();
+  await expect(page.locator('.editor-track-lane')).toHaveCount(4);
+  await expect(page.getByRole('button', { name: 'Done editing', exact: true })).toBeEnabled({ timeout: 30000 });
+  await expect(page.getByLabel('Clip start (seconds)')).toHaveValue('3');
+  await page.getByLabel('Clip start (seconds)').fill('20.125');
+  await expect(page.getByLabel('Project playhead')).toHaveAttribute('max', '23.125');
+  await page.getByRole('button', { name: 'Undo clip move', exact: true }).click();
+  await expect(page.getByLabel('Clip start (seconds)')).toHaveValue('3');
+  await page.getByRole('button', { name: 'Redo clip move', exact: true }).click();
+  await expect(page.getByLabel('Clip start (seconds)')).toHaveValue('20.125');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.getByLabel('Clip start (seconds)').fill('0');
+  await page.getByRole('checkbox', { name: 'Snap', exact: true }).uncheck();
+  await page.locator('.timeline-scroll').evaluate(element => { element.scrollLeft = 0; });
+  const handle = page.getByRole('button', { name: /^Move clip 4:/ });
+  await handle.scrollIntoViewIfNeeded();
+  const bounds = (await handle.boundingBox())!;
+  const touch = await page.context().newCDPSession(page);
+  await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: bounds.x + 25, y: bounds.y + 12 }] });
+  await touch.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: bounds.x + 65, y: bounds.y + 12 }] });
+  await touch.send('Input.dispatchTouchEvent', { type: 'touchCancel', touchPoints: [] });
+  await touch.detach();
+  await expect(page.getByLabel('Clip start (seconds)')).toHaveValue('0');
+  await page.getByLabel('Clip start (seconds)').fill('20.125');
+  await page.screenshot({ path: 'test-results/timeline-mobile.png' });
+  await page.getByRole('button', { name: 'Done editing', exact: true }).click();
+  const payload = page.waitForRequest(request => request.url().endsWith('/api/merge') && request.method() === 'POST');
+  await page.getByRole('button', { name: 'Merge tracks', exact: true }).click();
+  const body = (await payload).postDataJSON();
+  expect(body.mode).toBe('timeline');
+  expect(body.tracks.map((track: { start: number }) => track.start)).toEqual([0, 3, 8, 20.125]);
+  await expect(page.getByRole('region', { name: 'Merged song', exact: true })).toContainText('00:23', { timeout: 60000 });
+  expect(errors).toEqual([]);
 });

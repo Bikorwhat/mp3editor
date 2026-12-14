@@ -12,3 +12,35 @@
 @media(max-width:760px){.project-main{grid-template-rows:34px 54px minmax(0,1fr) 70px 104px}.project-transport{gap:3px}.project-transport>input{height:10px}.project-studio .studio-controls{height:70px;gap:2px}.project-studio .transport{height:30px}.project-studio .selection-panel{height:36px}.project-studio .tools-panel{grid-template-rows:44px minmax(0,1fr)}.project-studio .tool-tabs button{min-height:36px}.project-studio .editor-track-lane{min-height:96px}.project-studio .editor-track-wave,.project-studio .editor-track-lane.selected .editor-track-wave,.project-studio .editor-track-wave .wave-workspace{height:96px}.project-studio .editor-track-wave .wave-container{height:88px;min-height:88px}}
 
 .project-studio .history-feedback{bottom:156px;font-size:11px;padding:7px 12px}@media(max-width:760px){.project-studio .history-feedback{bottom:190px}}
+
+/* Every clip uses the same seconds-to-pixels scale. Labels stay visible while scrolling. */
+.project-studio .multitrack-workspace{display:flex;flex-direction:column;overflow:hidden}
+.timeline-actions{display:flex;align-items:center;gap:10px;min-width:0}
+.timeline-actions button{display:grid;place-items:center;width:28px;height:28px;background:var(--surface2);color:var(--text);border-radius:4px}
+.timeline-actions label{display:flex;align-items:center;gap:4px;font-size:11px;white-space:nowrap;color:var(--muted)}
+.timeline-actions input{accent-color:var(--aqua)}.timeline-actions input[type=range]{width:80px}
+.timeline-position{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:4px 9px;border-bottom:1px solid var(--border);min-height:36px;font-size:11px;color:var(--muted)}
+.timeline-position label{display:flex;align-items:center;gap:6px;white-space:nowrap}.timeline-position input{width:88px;background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:4px;padding:3px 5px;font-size:12px}
+.clip-actions{display:flex;gap:6px}.clip-actions button{display:flex;align-items:center;gap:4px;min-height:28px;padding:3px 7px;border-radius:4px;background:var(--surface2);color:var(--text);font-size:11px}
+.timeline-scroll{overflow:auto;flex:1;min-height:0;overscroll-behavior:contain}.timeline-canvas{position:relative;min-height:100%}
+.timeline-ruler{display:flex;height:28px;position:sticky;top:0;z-index:24;background:var(--surface);border-bottom:1px solid var(--border)}
+.timeline-ruler-label{position:sticky;left:0;z-index:2;width:var(--project-label-width);flex-shrink:0;background:var(--surface);font-size:9px;letter-spacing:1px;padding:7px}
+.timeline-ruler-time{position:relative;flex:1;cursor:pointer;overflow:hidden}.timeline-ruler-time button{position:absolute;top:0;height:28px;border-left:1px solid var(--border);background:none;color:var(--muted);font:10px monospace;padding:0 4px}
+.project-studio .editor-track-lanes{overflow:visible;flex:none;list-style:none;margin:0;padding:0}
+.project-studio .editor-track-lane{height:136px;min-height:136px;overflow:visible}
+.project-studio .editor-track-select{position:sticky;left:0;grid-column:1;z-index:20;background:var(--surface);border-right:1px solid var(--border)}
+.project-studio .editor-track-lane.selected .editor-track-select{background:var(--surface2)}
+.timeline-lane-content{position:relative;min-width:0;background:linear-gradient(to right,var(--border) 1px,transparent 1px);overflow:hidden}
+.timeline-clip{position:absolute;top:5px;border:1px solid #6fd6d96b;border-radius:6px;background:var(--surface2);overflow:hidden;min-width:8px}
+.editor-track-lane.selected .timeline-clip{border-color:var(--coral)}
+.clip-handle{width:100%;height:26px;display:flex;align-items:center;gap:5px;padding:3px 7px;cursor:grab;touch-action:none;user-select:none;background:#6fd6d91c;color:var(--text);font-size:10px;text-align:left}
+.clip-handle:active{cursor:grabbing;transform:none}.clip-handle>span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1;min-width:0}.clip-handle>small{white-space:nowrap;color:var(--aqua);font:10px monospace}.clip-handle>svg{flex-shrink:0}
+.project-studio .timeline-clip .editor-track-wave,.project-studio .editor-track-lane.selected .timeline-clip .editor-track-wave{height:96px;padding:0 3px}
+.project-studio .timeline-clip .wave-workspace{height:96px}.project-studio .timeline-clip .wave-container{height:88px;min-height:88px}
+.project-studio .project-track-buttons{position:sticky;left:5px;margin-top:-30px;bottom:auto;align-self:end;grid-column:1;grid-row:1;z-index:22}
+.project-studio .editor-track-select,.timeline-lane-content{grid-row:1}.timeline-lane-content{grid-column:2}
+.project-studio .project-lane-cursor{top:28px;bottom:0;max-width:none;z-index:18}
+.project-studio .project-controls-slot .studio-controls{height:44px;display:block}.project-controls-slot .selection-panel{height:44px}
+.project-controls-slot .multi-select-toggle{flex-shrink:0;min-height:30px;margin-right:auto}.project-controls-slot .selection-panel .region-picker{min-width:0}
+@media(max-width:760px){.timeline-position>span{display:none}.timeline-position{justify-content:flex-end;min-height:34px}.timeline-actions{gap:4px}.timeline-actions input[type=range]{width:48px}.timeline-actions label{font-size:10px}.timeline-actions button{width:25px;height:28px}.project-studio .multitrack-heading{gap:4px;padding:4px 6px}.project-studio .multitrack-heading>strong{font-size:11px}.project-studio .project-main{grid-template-rows:34px 54px minmax(0,1fr) 42px 104px}.project-studio .project-controls-slot .studio-controls,.project-controls-slot .selection-panel{height:42px}}
+@media(max-width:760px){.timeline-position{flex-wrap:wrap;justify-content:space-between;gap:4px}.timeline-position label{font-size:10px}.clip-actions{gap:3px}.clip-actions button{font-size:10px;padding:3px 4px}.timeline-position input{width:65px}}
